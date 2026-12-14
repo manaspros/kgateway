@@ -2371,3 +2371,33 @@ func hboneProtocolGw() *gwv1.Gateway {
 		},
 	}
 }
+
+// HTTPS and TLS listeners may share a port. When an HTTP listener joins that
+// port, only the HTTP listener conflicts: precedence must compare the
+// normalized HTTPS/TLS protocol, not the raw one.
+func TestProtocolConflictKeepsHTTPSAndTLSOnSharedPort(t *testing.T) {
+	httpsHost := gwv1.Hostname("a.example.com")
+	tlsHost := gwv1.Hostname("b.example.com")
+	httpHost := gwv1.Hostname("c.example.com")
+	gateway := &gwv1.Gateway{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "gw"},
+		Spec: gwv1.GatewaySpec{
+			GatewayClassName: "kgateway",
+			Listeners: []gwv1.Listener{
+				{Name: "https", Port: 8443, Protocol: gwv1.HTTPSProtocolType, Hostname: &httpsHost},
+				{Name: "tls", Port: 8443, Protocol: gwv1.TLSProtocolType, Hostname: &tlsHost},
+				{Name: "http", Port: 8443, Protocol: gwv1.HTTPProtocolType, Hostname: &httpHost},
+			},
+		},
+	}
+	report := reports.NewReportMap()
+	reporter := reports.NewReporter(&report)
+
+	validListeners := validateGateway(gwToIr(gateway, nil, nil), reporter)
+	g := NewWithT(t)
+	names := make([]string, 0, len(validListeners))
+	for _, l := range validListeners {
+		names = append(names, string(l.Name))
+	}
+	g.Expect(names).To(ConsistOf("https", "tls"), "only the HTTP listener should be rejected for the protocol conflict")
+}

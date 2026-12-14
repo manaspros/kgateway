@@ -221,9 +221,7 @@ func validateListeners(gw *ir.Gateway, reporter reports.Reporter) []ir.Listener 
 			continue
 		}
 
-		if protocol == gwv1.HTTPSProtocolType || protocol == gwv1.TLSProtocolType {
-			protocol = NormalizedHTTPSTLSType
-		}
+		protocol = normalizeProtocol(protocol)
 
 		if existingListener, ok := portListeners[listener.Port]; ok {
 			existingListener.protocol[protocol] = true
@@ -356,6 +354,15 @@ func validateGateway(consolidatedGateway *ir.Gateway, reporter reports.Reporter)
 	return validateListeners(consolidatedGateway, reporter)
 }
 
+// normalizeProtocol maps HTTPS and TLS to one type, since listeners with
+// these protocols can share a port without a protocol conflict.
+func normalizeProtocol(protocol gwv1.ProtocolType) gwv1.ProtocolType {
+	if protocol == gwv1.HTTPSProtocolType || protocol == gwv1.TLSProtocolType {
+		return NormalizedHTTPSTLSType
+	}
+	return protocol
+}
+
 func protocolConflict(portProtocol portProtocol, listener ir.Listener) bool {
 	// An example of the portProtocol passed to this method :
 	//	{
@@ -379,7 +386,7 @@ func protocolConflict(portProtocol portProtocol, listener ir.Listener) bool {
 		// Accept all listeners with the same protocol as the first listener (gateway-listener). If not, only the `gateway-listener` will be accepted and all other TCP listeners will be rejected.
 		// This can lead to a situation where one UDP listener on the same port takes down all but the first TCP listener
 		// Listeners [gateway-hostname-conflict-listener, listenerset-listener, listenerset-hostname-conflict-listener] are accepted - hostname validation will happen later
-		if listener.Protocol == portProtocol.listeners[0].Protocol {
+		if normalizeProtocol(listener.Protocol) == normalizeProtocol(portProtocol.listeners[0].Protocol) {
 			logger.Info("accepted listener with protocol conflict as per listener precedence", "name", listener.Name, "parent", listener.Parent.GetName())
 			return false
 		}
