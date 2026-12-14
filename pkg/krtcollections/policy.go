@@ -1,6 +1,7 @@
 package krtcollections
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strconv"
@@ -1103,27 +1104,33 @@ func (p *PolicyIndex) getTargetingPoliciesMaybeForBackends(
 		})
 	}
 
-	slices.SortStableFunc(ret, func(a, b ir.PolicyAtt) int {
-		// Sort policies by their PrecedenceWeight for the same kind if the weights are different,
-		// then by creation time.
-		if a.GroupKind == b.GroupKind {
-			if a.PrecedenceWeight > b.PrecedenceWeight {
-				return -1
-			} else if a.PrecedenceWeight < b.PrecedenceWeight {
-				return 1
-			}
-		}
-		if c := a.PolicyIr.CreationTime().Compare(b.PolicyIr.CreationTime()); c != 0 {
-			return c
-		}
-		// Kubernetes creationTimestamp only has second granularity, so policies applied
-		// together (e.g. via a single `kubectl apply`) routinely tie on weight and creation
-		// time. Without a final deterministic tiebreaker the order would depend on upstream
-		// map iteration, which is randomized per process and produces nondeterministic merge
-		// results across control-plane restarts. Break ties on the policy identity.
-		return strings.Compare(policyAttSortKey(a), policyAttSortKey(b))
-	})
+	slices.SortStableFunc(ret, comparePolicyAtts)
 	return ret
+}
+
+// comparePolicyAtts orders policies for attachment: by kind, then by
+// PrecedenceWeight (highest first), then by creation time, then by identity.
+func comparePolicyAtts(a, b ir.PolicyAtt) int {
+	// Weight only ranks policies of the same kind. Comparing kinds first keeps the
+	// ordering transitive: if policies of different kinds fell back to creation time,
+	// a policy of another kind could sit between two same-kind policies and make the
+	// sort place a lower-weight policy first. Order across kinds does not matter,
+	// since ToAttachedPolicies groups the result by kind.
+	if c := strings.Compare(a.GroupKind.String(), b.GroupKind.String()); c != 0 {
+		return c
+	}
+	if a.PrecedenceWeight != b.PrecedenceWeight {
+		return cmp.Compare(b.PrecedenceWeight, a.PrecedenceWeight)
+	}
+	if c := a.PolicyIr.CreationTime().Compare(b.PolicyIr.CreationTime()); c != 0 {
+		return c
+	}
+	// Kubernetes creationTimestamp only has second granularity, so policies applied
+	// together (e.g. via a single `kubectl apply`) routinely tie on weight and creation
+	// time. Without a final deterministic tiebreaker the order would depend on upstream
+	// map iteration, which is randomized per process and produces nondeterministic merge
+	// results across control-plane restarts. Break ties on the policy identity.
+	return strings.Compare(policyAttSortKey(a), policyAttSortKey(b))
 }
 
 // policyAttSortKey returns a stable identity key for a PolicyAtt, used as the final
